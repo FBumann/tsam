@@ -15,25 +15,73 @@ def infer_resolution(data: pd.DataFrame) -> float:
     return 1.0
 
 
+def infer_freq(idx: pd.DatetimeIndex) -> str | None:
+    """Like :func:`pandas.infer_freq`, but ``None`` for fewer than 3 timestamps.
+
+    ``pandas.infer_freq`` raises ``ValueError`` on such short indices instead.
+    """
+    if len(idx) < 3:
+        return None
+    return pd.infer_freq(idx)
+
+
 def time_index_to_dict(idx: pd.DatetimeIndex) -> dict[str, Any] | list[str]:
     """Serialize a DatetimeIndex compactly when possible.
 
     Regular indices are stored as ``{start, periods, freq}`` (~3 values).
-    Irregular indices fall back to a full ISO string list.
+    Irregular indices fall back to a full ISO string list. A time zone
+    (``tz``) and index ``name`` are stored as extra keys when present; an
+    irregular index that has either is stored as ``{timestamps, ...}``
+    instead of a bare list.
+
+    The zone *name* is kept because ISO strings carry only a UTC offset, which
+    would turn e.g. ``Europe/Berlin`` into a fixed ``+01:00`` across DST.
     """
-    freq = pd.infer_freq(idx)
+    extra: dict[str, Any] = {}
+    if idx.tz is not None:
+        extra["tz"] = str(idx.tz)
+    if idx.name is not None:
+        extra["name"] = idx.name
+
+    freq = infer_freq(idx)
     if freq is not None:
-        return {"start": idx[0].isoformat(), "periods": len(idx), "freq": freq}
-    return [t.isoformat() for t in idx]
+        return {
+            "start": idx[0].isoformat(),
+            "periods": len(idx),
+            "freq": freq,
+            **extra,
+        }
+    timestamps = [t.isoformat() for t in idx]
+    if extra:
+        return {"timestamps": timestamps, **extra}
+    return timestamps
 
 
 def time_index_from_dict(
     raw: dict[str, Any] | list[str],
 ) -> pd.DatetimeIndex:
-    """Deserialize a DatetimeIndex from either compact or list format."""
-    if isinstance(raw, dict):
-        return pd.date_range(raw["start"], periods=raw["periods"], freq=raw["freq"])
-    return cast("pd.DatetimeIndex", pd.DatetimeIndex(raw))
+    """Deserialize a DatetimeIndex written by :func:`time_index_to_dict`.
+
+    Also reads older files, which have no ``tz``/``name`` keys.
+    """
+    if isinstance(raw, list):
+        return cast("pd.DatetimeIndex", pd.DatetimeIndex(raw))
+
+    tz = raw.get("tz")
+    name = raw.get("name")
+    if "timestamps" in raw:
+        if tz is None:
+            idx = pd.DatetimeIndex(raw["timestamps"])
+        else:
+            # Offsets differ across DST, so go through UTC before converting.
+            idx = pd.DatetimeIndex(pd.to_datetime(raw["timestamps"], utc=True))
+            idx = idx.tz_convert(tz)
+        return idx.rename(name)
+
+    start = pd.Timestamp(raw["start"])
+    if tz is not None:
+        start = start.tz_convert(tz)
+    return pd.date_range(start, periods=raw["periods"], freq=raw["freq"], name=name)
 
 
 def parse_duration_hours(value: int | float | str, param_name: str) -> float:

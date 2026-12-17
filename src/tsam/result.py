@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from tsam.commons import (
+    infer_freq,
     infer_resolution,
     time_index_from_dict,
     time_index_to_dict,
@@ -220,7 +221,7 @@ class AggregationResult:
             return cast("pd.Index", time_index)
         # Input length wasn't a multiple of n_timesteps_per_period; extend to the
         # padded length the pipeline produced internally.
-        freq = pd.infer_freq(time_index)
+        freq = infer_freq(time_index)
         if freq is not None:
             return pd.date_range(time_index[0], periods=padded_length, freq=freq)
         return cast("pd.Index", pd.RangeIndex(stop=padded_length))

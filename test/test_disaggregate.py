@@ -262,6 +262,86 @@ class TestTimeIndexSerialization:
         restored = time_index_from_dict(raw)
         assert len(restored) == 2
 
+    def test_old_compact_format_still_loads(self):
+        """Compact dicts written before ``tz``/``name`` existed still load."""
+        from tsam.commons import time_index_from_dict
+
+        raw = {"start": "2025-01-01T00:00:00", "periods": 3, "freq": "h"}
+        restored = time_index_from_dict(raw)
+        pd.testing.assert_index_equal(
+            restored, pd.date_range("2025-01-01", periods=3, freq="h")
+        )
+
+    def test_regular_tz_aware_across_dst_roundtrip(self):
+        """The zone name survives, not just the offset of the first timestamp."""
+        from tsam.commons import time_index_from_dict, time_index_to_dict
+
+        idx = pd.date_range("2025-03-29", periods=72, freq="h", tz="Europe/Berlin")
+        d = time_index_to_dict(idx)
+        assert isinstance(d, dict)
+        assert d["tz"] == "Europe/Berlin"
+        restored = time_index_from_dict(d)
+        pd.testing.assert_index_equal(idx, restored)
+        assert str(restored.tz) == "Europe/Berlin"
+
+    def test_irregular_tz_aware_across_dst_roundtrip(self):
+        """Mixed UTC offsets in the fallback list must not raise."""
+        from tsam.commons import time_index_from_dict, time_index_to_dict
+
+        idx = pd.date_range(
+            "2025-03-29", periods=72, freq="h", tz="Europe/Berlin"
+        ).delete(5)
+        d = time_index_to_dict(idx)
+        assert isinstance(d, dict)
+        assert "freq" not in d
+        assert d["tz"] == "Europe/Berlin"
+        restored = time_index_from_dict(d)
+        pd.testing.assert_index_equal(idx, restored)
+
+    def test_utc_and_fixed_offset_roundtrip(self):
+        from tsam.commons import time_index_from_dict, time_index_to_dict
+
+        for tz in ("UTC", "UTC+01:00"):
+            idx = pd.date_range("2025-03-29", periods=72, freq="h", tz=tz)
+            restored = time_index_from_dict(time_index_to_dict(idx))
+            pd.testing.assert_index_equal(idx, restored)
+
+    @pytest.mark.parametrize("periods", [1, 2])
+    @pytest.mark.parametrize("tz", [None, "Europe/Berlin"])
+    def test_short_index_roundtrip(self, periods, tz):
+        """``pd.infer_freq`` needs 3 timestamps; shorter indices use the list."""
+        from tsam.commons import time_index_from_dict, time_index_to_dict
+
+        idx = pd.date_range("2025-01-01", periods=periods, freq="h", tz=tz)
+        d = time_index_to_dict(idx)
+        assert "freq" not in d
+        restored = time_index_from_dict(d)
+        pd.testing.assert_index_equal(idx, restored)
+
+    @pytest.mark.parametrize("delete", [None, 5])
+    def test_name_roundtrip(self, delete):
+        from tsam.commons import time_index_from_dict, time_index_to_dict
+
+        idx = pd.date_range("2025-01-01", periods=10, freq="h", name="time")
+        if delete is not None:
+            idx = idx.delete(delete)
+        restored = time_index_from_dict(time_index_to_dict(idx))
+        pd.testing.assert_index_equal(idx, restored)
+
+    def test_clustering_json_roundtrip_tz_aware_across_dst(self, tmp_path):
+        """End to end: ``to_json``/``from_json`` keep a DST-spanning zone."""
+        idx = pd.date_range("2025-03-01", periods=24 * 60, freq="h", tz="Europe/Berlin")
+        rng = np.random.default_rng(0)
+        data = pd.DataFrame({"a": rng.random(len(idx))}, index=idx)
+        result = aggregate(data, n_clusters=4)
+
+        path = tmp_path / "clustering.json"
+        result.clustering.to_json(str(path))
+        loaded = ClusteringResult.from_json(str(path))
+
+        assert loaded.time_index is not None
+        pd.testing.assert_index_equal(loaded.time_index, idx, check_names=False)
+
 
 class TestDisaggregateEdgeCases:
     """Edge cases and robustness tests."""
