@@ -377,9 +377,21 @@ class TestClusteringResult:
         json_path = tmp_path / "clustering.json"
         clustering.to_json(str(json_path))
 
-        text = json_path.read_text()
+        text = json_path.read_text(encoding="utf-8")
         assert json.loads(text) == clustering.to_dict()
         assert len(text.splitlines()) == len(clustering.to_dict()) + 2
+
+    def test_json_file_is_ascii_for_ascii_columns(self, sample_data, tmp_path):
+        """With ASCII column names the file is pure ASCII.
+
+        Older tsam versions read the file with the platform's default encoding
+        (e.g. cp1252 on Windows), which only works for ASCII content.
+        """
+        clustering = aggregate(sample_data, n_clusters=8).clustering
+        json_path = tmp_path / "clustering.json"
+        clustering.to_json(str(json_path))
+
+        assert json_path.read_bytes().isascii()
 
     def test_json_file_is_utf8(self, sample_data, tmp_path):
         """Non-ASCII column names are written as UTF-8 and load back unchanged."""
